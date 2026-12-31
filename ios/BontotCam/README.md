@@ -1,13 +1,19 @@
-# iOS sender implementation notes
+# iOS sender prototype
 
-Create an iOS App project in Xcode on macOS, then add this folder's Swift source. The first implementation milestone is native camera preview and capture capability discovery; WebRTC transport is a separate integration step.
+## Build environment
 
-## Capture requirements
+An iOS app must be built with Xcode on macOS. This repository cannot produce a signed iPhone app from Windows alone.
 
-- Use `AVCaptureDevice.DiscoverySession` to enumerate available wide/ultra-wide/telephoto cameras.
-- Choose a supported `AVCaptureDevice.Format` whose dimensions and frame-rate ranges can satisfy 1920×1080 at 60 fps.
-- Do not assume every lens supports 1080p60; query formats at runtime.
-- Use `AVCaptureVideoDataOutput` and `AVAssetWriter` only for local capture/debugging. The live path should feed frames into WebRTC's video source and hardware H.264 encoder.
-- Handle camera permission, thermal state, interruptions, orientation, and app lifecycle.
+1. Create an iOS App project named `BontotCam` in Xcode (SwiftUI, iOS 15+).
+2. Replace/add the Swift files in this folder and use the supplied `Info.plist` permission declarations.
+3. From the `ios` folder run `pod install`, then open the generated `.xcworkspace`.
+4. Set a unique bundle identifier and signing team.
+5. Set the app's Signaling URL to the deployed WSS endpoint and enter the same room code as the OBS receiver.
 
-WebRTC iOS dependency and sender implementation are intentionally not included in this bootstrap because the package/version and Xcode target must be pinned and tested on a real iPhone before claiming a working build.
+## Current prototype limitations
+
+- Camera sender source uses the GoogleWebRTC CocoaPods API and needs compilation against a pinned SDK/Xcode version.
+- TURN is not configured; STUN-only connectivity is not guaranteed across mobile carriers, CGNAT and restrictive routers.
+- The iOS sender is not yet validated on a physical iPhone 12.
+- The selected camera format is chosen by available resolution and frame-rate capability; 1080p60 must be confirmed from runtime format data and measured stream stats.
+- Pairing is currently a room string, not a secure production pairing mechanism.
