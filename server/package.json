@@ -1,0 +1,10 @@
+{
+  "name": "bontot-cam-signaling",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebRTC signaling bootstrap for BONTOT CAM",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "ws": "^8.18.3" }
+}
