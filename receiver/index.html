@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BONTOT CAM Receiver</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#080d18;color:#eaf4ff}*{box-sizing:border-box}body{margin:0;padding:24px;max-width:1000px;margin-inline:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:16px}.brand{font-weight:800;letter-spacing:.12em}.pill{border:1px solid #225c63;color:#64f4e8;border-radius:99px;padding:6px 12px;font-size:12px}.stage{margin-top:22px;background:#101b2c;border:1px solid #263a53;border-radius:18px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center;color:#8ea5bf}video{width:100%;height:100%;object-fit:contain;background:#05080d}.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}input,button{border:1px solid #30445f;border-radius:10px;background:#142238;color:#eaf4ff;padding:12px;font:inherit}input{min-width:180px}button{cursor:pointer;background:#00a9a0;color:#041312;font-weight:700;border:0}.hint{color:#91a5bd;font-size:13px;line-height:1.5}.status{margin-top:14px;color:#a8bed5;font-size:13px}
+</style></head>
+<body>
+<div class="top"><div class="brand">BONTOT <span style="color:#00e6dc">CAM</span> / RECEIVER</div><div class="pill" id="badge">STANDBY</div></div>
+<div class="stage"><video id="feed" autoplay playsinline muted></video></div>
+<div class="controls"><input id="room" maxlength="32" placeholder="Pairing room code"><button id="connect">CONNECT SENDER</button></div>
+<div class="status" id="status">Waiting for a sender. This receiver is a prototype.</div>
+<p class="hint">For OBS: add a Browser Source pointing to <code>http://127.0.0.1:8787/receiver/</code>. Use a private, unpredictable room code. This prototype has no authentication or production TURN configuration.</p>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const status = text => $('status').textContent = text;
+  let socket, pc;
+  const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  $('connect').onclick = () => {
+    const room = $('room').value.trim();
+    if (!/^[A-Za-z0-9_-]{6,32}$/.test(room)) return status('Enter a room code with 6–32 letters, numbers, _ or -.');
+    if (socket) socket.close();
+    socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'join', room, role: 'receiver' }));
+    socket.onmessage = async event => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'joined') { $('badge').textContent = 'WAITING'; status('Room joined. Open BONTOT CAM on the iPhone and connect as sender.'); }
+      if (msg.type === 'peer-joined' && !pc) {
+        pc = new RTCPeerConnection(config);
+        pc.ontrack = e => { $('feed').srcObject = e.streams[0]; $('badge').textContent = 'LIVE'; status('Video stream connected.'); };
+        pc.onicecandidate = e => { if (e.candidate) socket.send(JSON.stringify({ type: 'ice', data: e.candidate })); };
+        const offer = await pc.createOffer({ offerToReceiveVideo: true, offerToReceiveAudio: false });
+        await pc.setLocalDescription(offer);
+        socket.send(JSON.stringify({ type: 'offer', data: offer }));
+      }
+      if (msg.type === 'answer' && pc) await pc.setRemoteDescription(msg.data);
+      if (msg.type === 'ice' && pc && msg.data) { try { await pc.addIceCandidate(msg.data); } catch (err) { console.warn(err); } }
+      if (msg.type === 'peer-left') { $('badge').textContent = 'WAITING'; status('Sender disconnected.'); if (pc) pc.close(); pc = null; }
+      if (msg.type === 'error') status(msg.message);
+    };
+    socket.onerror = () => status('Signaling connection failed. Check server and network.');
+    socket.onclose = () => { if ($('badge').textContent !== 'LIVE') $('badge').textContent = 'OFFLINE'; };
+  };
+})();
+</script>
+</body></html>
