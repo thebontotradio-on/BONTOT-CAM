@@ -11,34 +11,47 @@
 <div class="stage"><video id="feed" autoplay playsinline muted></video></div>
 <div class="controls"><input id="room" maxlength="32" placeholder="Pairing room code"><button id="connect">CONNECT SENDER</button></div>
 <div class="status" id="status">Waiting for a sender. This receiver is a prototype.</div>
-<p class="hint">For OBS: add a Browser Source pointing to <code>http://127.0.0.1:8787/receiver/</code>. Use a private, unpredictable room code. This prototype has no authentication or production TURN configuration.</p>
+<p class="hint">OBS Browser Source URL: <code>http://127.0.0.1:8787/receiver/</code>. Use a private room code. Production deployment still needs WSS, authentication and TURN.</p>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const status = text => $('status').textContent = text;
-  let socket, pc;
+  let socket, pc, pendingIce = [];
   const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  const send = payload => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload)); };
   $('connect').onclick = () => {
     const room = $('room').value.trim();
     if (!/^[A-Za-z0-9_-]{6,32}$/.test(room)) return status('Enter a room code with 6–32 letters, numbers, _ or -.');
     if (socket) socket.close();
+    pc = null; pendingIce = [];
     socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'join', room, role: 'receiver' }));
+    socket.onopen = () => send({ type: 'join', room, role: 'receiver' });
     socket.onmessage = async event => {
       const msg = JSON.parse(event.data);
-      if (msg.type === 'joined') { $('badge').textContent = 'WAITING'; status('Room joined. Open BONTOT CAM on the iPhone and connect as sender.'); }
-      if (msg.type === 'peer-joined' && !pc) {
-        pc = new RTCPeerConnection(config);
-        pc.ontrack = e => { $('feed').srcObject = e.streams[0]; $('badge').textContent = 'LIVE'; status('Video stream connected.'); };
-        pc.onicecandidate = e => { if (e.candidate) socket.send(JSON.stringify({ type: 'ice', data: e.candidate })); };
-        const offer = await pc.createOffer({ offerToReceiveVideo: true, offerToReceiveAudio: false });
-        await pc.setLocalDescription(offer);
-        socket.send(JSON.stringify({ type: 'offer', data: offer }));
-      }
-      if (msg.type === 'answer' && pc) await pc.setRemoteDescription(msg.data);
-      if (msg.type === 'ice' && pc && msg.data) { try { await pc.addIceCandidate(msg.data); } catch (err) { console.warn(err); } }
-      if (msg.type === 'peer-left') { $('badge').textContent = 'WAITING'; status('Sender disconnected.'); if (pc) pc.close(); pc = null; }
-      if (msg.type === 'error') status(msg.message);
+      try {
+        if (msg.type === 'joined') { $('badge').textContent = 'WAITING'; status('Room joined. Open BONTOT CAM on iPhone and join with the same code.'); }
+        if (msg.type === 'peer-joined' && !pc) {
+          pc = new RTCPeerConnection(config);
+          pc.ontrack = e => { $('feed').srcObject = e.streams[0]; $('badge').textContent = 'LIVE'; status('Video stream connected.'); };
+          pc.onicecandidate = e => { if (e.candidate) send({ type: 'ice', data: e.candidate }); };
+          pc.onconnectionstatechange = () => status('WebRTC: ' + pc.connectionState);
+          pc.addTransceiver('video', { direction: 'recvonly' });
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          send({ type: 'offer', data: offer });
+        }
+        if (msg.type === 'answer' && pc) {
+          await pc.setRemoteDescription(msg.data);
+          for (const candidate of pendingIce) await pc.addIceCandidate(candidate);
+          pendingIce = [];
+        }
+        if (msg.type === 'ice' && pc && msg.data) {
+          if (pc.remoteDescription) await pc.addIceCandidate(msg.data);
+          else pendingIce.push(msg.data);
+        }
+        if (msg.type === 'peer-left') { $('badge').textContent = 'WAITING'; status('Sender disconnected. Reconnect the sender to retry.'); if (pc) pc.close(); pc = null; pendingIce = []; }
+        if (msg.type === 'error') status(msg.message);
+      } catch (error) { status('WebRTC error: ' + error.message); }
     };
     socket.onerror = () => status('Signaling connection failed. Check server and network.');
     socket.onclose = () => { if ($('badge').textContent !== 'LIVE') $('badge').textContent = 'OFFLINE'; };
