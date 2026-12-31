@@ -10,18 +10,22 @@ const ROOT = path.resolve(__dirname, '..');
 const rooms = new Map();
 
 const server = http.createServer((req, res) => {
-  const pathname = new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname;
+  const pathname = decodeURIComponent(new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname);
   if (pathname === '/' || pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ app: 'BONTOT CAM', status: 'signaling-online', version: '0.1.0' }));
+    return res.end(JSON.stringify({ app: 'BONTOT CAM', status: 'signaling-online', version: '0.2.0' }));
   }
   const rel = pathname.replace(/^\/+/, '');
-  const file = path.resolve(ROOT, rel);
+  let file = path.resolve(ROOT, rel);
+  if (file.startsWith(ROOT + path.sep) && fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+    file = path.join(file, 'index.html');
+  }
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404); return res.end('Not found');
   }
-  const type = file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8';
-  res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+  const ext = path.extname(file);
+  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
+  res.writeHead(200, { 'content-type': types[ext] || 'application/octet-stream', 'cache-control': 'no-store' });
   fs.createReadStream(file).pipe(res);
 });
 
@@ -37,13 +41,14 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return send(ws, { type: 'error', message: 'Invalid JSON' }); }
     if (msg.type === 'join') {
+      if (roomId) return send(ws, { type: 'error', message: 'This socket already joined a room' });
       if (typeof msg.room !== 'string' || !/^[A-Za-z0-9_-]{6,32}$/.test(msg.room) || !['sender', 'receiver'].includes(msg.role)) {
         return send(ws, { type: 'error', message: 'Invalid room or role' });
       }
       roomId = msg.room; role = msg.role;
       let room = rooms.get(roomId);
       if (!room) { room = new Map(); rooms.set(roomId, room); }
-      if (room.has(role)) return send(ws, { type: 'error', message: `A ${role} is already connected` });
+      if (room.has(role)) { roomId = null; role = null; return send(ws, { type: 'error', message: 'That role is already connected to this room' }); }
       room.set(role, ws);
       send(ws, { type: 'joined', room: roomId, role });
       const peer = room.get(role === 'sender' ? 'receiver' : 'sender');
